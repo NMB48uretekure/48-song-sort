@@ -738,7 +738,7 @@
 <div id="toast"></div>
 
 <script>
-let DATA_REV = 1;   // データの版。古いファイルで上書きされたら guard が戻す（announce.json の rev とそろえる）
+let DATA_REV = 2;   // データの版。古いファイルで上書きされたら guard が戻す（announce.json の rev とそろえる）
 /* ---------- 多言語（日本語・English・한국어・繁體中文・简体中文・ไทย・Indonesia・Melayu・Magyar） ----------
    画面の文字は TR('日本語の文', { 差し込み }) で出す。曲名・メンバー名は日本語のまま */
 const LANGS = [['ja', '日本語'], ['en', 'English'], ['ko', '한국어'], ['zh-Hant', '繁體中文'], ['zh-Hans', '简体中文'], ['th', 'ไทย'], ['id', 'Bahasa Indonesia'], ['ms', 'Bahasa Melayu'], ['hu', 'Magyar']];
@@ -1664,7 +1664,7 @@ function memTenureLines(i) {
   const ten = MEM_TEN[i] || [];
   const out = ten.map(([g, j, l]) => {
     const from = j ? fmtDate(j) : '';
-    const ann = (typeof ANN !== 'undefined' && ANN[MEMBERS[i][0] + '|' + g]) || '';
+    const ann = annForTenure(MEMBERS[i][0], g, j, l);
     let annTxt = '';
     if (ann) {
       if (l) {
@@ -3157,6 +3157,15 @@ function loadAnnounce() {
   return annPromise;
 }
 loadAnnounce();
+// 発表日は、その在籍期間の中（加入日〜最終活動日。在籍中なら加入日以降）のものだけをその期間に適用する。
+// 同じグループに復帰した人（長谷川百々花・甲斐心愛など）の昔の発表日が、今の在籍に付かないようにするため
+function annForTenure(name, g, j, l) {
+  const ann = (typeof ANN !== 'undefined' && ANN[name + '|' + g]) || '';
+  if (!ann) return '';
+  if (j && ann < j) return '';
+  if (l && ann > l) return '';
+  return ann;
+}
 // グループの「卒業予定者がいない期間」：[卒業発表日, 最終活動日] の区間を重ねて、切れている所が空白期間
 function gapData(group) {
   const today = todayStr(), iv = [], pending = [];
@@ -3164,7 +3173,7 @@ function gapData(group) {
   MEMBERS.forEach((m, i) => (MEM_TEN[i] || []).forEach(([g, j, l]) => {
     if (g !== group) return;
     if (l && l > lastEnd) lastEnd = l;
-    const ann = ANN[m[0] + '|' + g] || '';
+    const ann = annForTenure(m[0], g, j, l);
     if (l && !ann) unknown++;
     if (ann) iv.push({ a: ann, b: l && l > ann ? l : (l || '9999-12-31'), i, name: m[0], end: l || '' });
     if (!l && ann) pending.push({ i, name: m[0], ann, end: '' });
@@ -4246,7 +4255,7 @@ function adminPanel(open) {
   // ---- メンバー情報（卒業もここ） ----
   let gIdx = -1;
   const tenRow = (t = [], memName = '') => { const d = document.createElement('div'); d.className = 'adm-ten';
-    const annV = (memName && ANN[memName + '|' + t[0]]) || '';
+    const annV = memName ? annForTenure(memName, t[0], t[1], t[2]) : '';
     d.innerHTML = `<select>${GROUPS.map(g => `<option${g === t[0] ? ' selected' : ''}>${g}</option>`).join('')}</select><label>加入日<input type="date" value="${t[1] || ''}"></label><label>卒業日（空なら在籍中）<input type="date" value="${t[2] || ''}"></label><label class="adm-ann">卒業発表日（空なら不明）<input type="date" value="${annV}"></label><button type="button" class="adm-del">✕</button>`;
     d.querySelector('.adm-del').onclick = () => d.remove(); $('ag-tens').appendChild(d); };
   $('ag-addten').onclick = () => tenRow([$('ag-g').value], $('ag-n').value || $('ag-name').value);
@@ -4297,8 +4306,10 @@ function adminPanel(open) {
       const keepG = new Set(tenRows.map(t => t.g));
       Object.keys(annObj.ann).filter(k => k.startsWith(name + '|') && !keepG.has(k.slice(name.length + 1)))
         .forEach(k => delete annObj.ann[k]);
-      tenRows.forEach(t => { const key = name + '|' + t.g;
-        if (t.ann) annObj.ann[key] = t.ann; else delete annObj.ann[key]; });
+      // 同じグループの在籍が複数ある人（復帰など）は、発表日が入っている期間のものを残す（空の期間で消さない）
+      [...new Set(tenRows.map(t => t.g))].forEach(g => { const key = name + '|' + g;
+        const withAnn = tenRows.filter(t => t.g === g && t.ann);
+        if (withAnn.length) annObj.ann[key] = withAnn[withAnn.length - 1].ann; else delete annObj.ann[key]; });
     }, (grad ? '卒業・' : '') + `メンバー情報修正：${name}`);
     MEMBERS[gIdx] = row; MEM_TEN[gIdx] = row[5].split(';').filter(Boolean).map(x => x.split('|'));
     if (name !== oldName) { ADM_NAME.delete(oldName); ADM_NAME.set(name, gIdx); }
