@@ -408,6 +408,7 @@
   .gap-h { font-weight: bold; color: var(--main-dark); font-size: 13px; margin: 14px 0 6px; }
   .gap-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 2px; border-bottom: 1px solid #f6dbe5; font-size: 13px; }
   .gap-row b { white-space: nowrap; }
+  .gap-row small { color: #999; display: block; font-size: 11px; margin-top: 2px; }
   .gap-pend { display: block; width: 100%; text-align: left; background: none; color: #333; padding: 7px 2px; border-bottom: 1px solid #f6dbe5; border-radius: 0; font-size: 13px; font-weight: normal; }
   .gap-pend small { color: #999; display: block; font-size: 11px; }
   .gap-note { font-size: 11px; color: #999; line-height: 1.6; margin-top: 10px; }
@@ -738,7 +739,7 @@
 <div id="toast"></div>
 
 <script>
-let DATA_REV = 2;   // データの版。古いファイルで上書きされたら guard が戻す（announce.json の rev とそろえる）
+let DATA_REV = 4;   // データの版。古いファイルで上書きされたら guard が戻す（announce.json の rev とそろえる）
 /* ---------- 多言語（日本語・English・한국어・繁體中文・简体中文・ไทย・Indonesia・Melayu・Magyar） ----------
    画面の文字は TR('日本語の文', { 差し込み }) で出す。曲名・メンバー名は日本語のまま */
 const LANGS = [['ja', '日本語'], ['en', 'English'], ['ko', '한국어'], ['zh-Hant', '繁體中文'], ['zh-Hans', '简体中文'], ['th', 'ไทย'], ['id', 'Bahasa Indonesia'], ['ms', 'Bahasa Melayu'], ['hu', 'Magyar']];
@@ -3183,15 +3184,19 @@ function gapData(group) {
   const merged = [];
   for (const x of iv) { const last = merged[merged.length - 1];
     if (last && x.a <= addDays(last.b, 1)) { if (x.b > last.b) last.b = x.b; } else merged.push({ a: x.a, b: x.b }); }
+  // 空白期間の前後：直前に卒業した人（区間の終わり＝最終活動日）と、次に卒業発表した人（次の区間の始まり）
+  const namesAt = (key, val) => [...new Set(iv.filter(x => x[key] === val && (key === 'a' || x.end)).map(x => x.name))];
   const gaps = [];
   for (let k = 0; k + 1 < merged.length; k++) {
     const st = addDays(merged[k].b, 1), en = addDays(merged[k + 1].a, -1);
-    if (st <= en) gaps.push({ start: st, end: en, days: dayDiff(st, en) + 1, ongoing: false });
+    if (st <= en) gaps.push({ start: st, end: en, days: dayDiff(st, en) + 1, ongoing: false,
+      before: namesAt('b', merged[k].b), next: namesAt('a', merged[k + 1].a) });
   }
   let current = null, nextZero = '';
   const lastM = merged[merged.length - 1];
   if (lastM && group !== 'SDN48') {
-    if (lastM.b < today) { current = { start: addDays(lastM.b, 1), end: '', days: dayDiff(addDays(lastM.b, 1), today) + 1, ongoing: true }; gaps.push(current); }
+    if (lastM.b < today) { current = { start: addDays(lastM.b, 1), end: '', days: dayDiff(addDays(lastM.b, 1), today) + 1, ongoing: true,
+      before: namesAt('b', lastM.b), next: [] }; gaps.push(current); }
     else if (lastM.b !== '9999-12-31') nextZero = addDays(lastM.b, 1);
   }
   pending.sort((x, y) => (x.end || '9999') < (y.end || '9999') ? -1 : 1);
@@ -3199,7 +3204,8 @@ function gapData(group) {
   return { gaps: gaps.slice().sort((x, y) => x.start < y.start ? 1 : -1), pending, unknown, current, nextZero, longest, lastEnd };
 }
 function openGapModal(group) {
-  const g = group || (typeof slGrps !== 'undefined' && slGrps.size === 1 ? [...slGrps][0] : 'NMB48');
+  let g = group || (typeof slGrps !== 'undefined' && slGrps.size === 1 ? [...slGrps][0] : 'NMB48');
+  if (g === 'SDN48') g = 'NMB48';   // SDN48はこの一覧には出さない
   modalStack = [{ gap: g }]; modalFrom = null;
   renderSongModal();
   document.getElementById('song-modal').classList.remove('hidden');
@@ -3212,7 +3218,7 @@ function renderGapModal(group) {
   modalTopBar(card);
   const t = document.createElement('div'); t.className = 'mt'; t.textContent = TR('📅 卒業予定者がいない期間'); card.appendChild(t);
   const chips = document.createElement('div'); chips.className = 'gap-chips';
-  GROUPS.forEach(g => { const b = document.createElement('button'); b.type = 'button'; b.textContent = g; b.className = g === group ? 'on' : '';
+  GROUPS.filter(g => g !== 'SDN48').forEach(g => { const b = document.createElement('button'); b.type = 'button'; b.textContent = g; b.className = g === group ? 'on' : '';
     b.onclick = () => { modalStack[modalStack.length - 1] = { gap: g }; renderGapModal(g); }; chips.appendChild(b); });
   card.appendChild(chips);
   if (!annLoaded) { const p = document.createElement('p'); p.className = 'gap-note'; p.textContent = TR('卒業発表日のデータを読み込み中…'); card.appendChild(p); return; }
@@ -3236,6 +3242,12 @@ function renderGapModal(group) {
   d.gaps.forEach(g => { const row = document.createElement('div'); row.className = 'gap-row';
     const l = document.createElement('span');
     l.textContent = (g.days === d.longest && d.longest > 0 ? '👑 ' : '') + fmtDate(g.start) + '〜' + (g.ongoing ? TR('今も継続中') : fmtDate(g.end));
+    const who = (g.before && g.before.length)
+      ? (g.next && g.next.length
+          ? TR('{a}卒業後〜{b}発表まで', { a: g.before.join(TR('・')), b: g.next.join(TR('・')) })
+          : TR('{a}卒業後', { a: g.before.join(TR('・')) }))
+      : '';
+    if (who) { const sm = document.createElement('small'); sm.textContent = who; l.appendChild(sm); }
     const r = document.createElement('b'); r.textContent = TR('{n}日間', { n: g.days });
     row.append(l, r); card.appendChild(row); });
   if (d.unknown) { const p = document.createElement('p'); p.className = 'gap-note';
