@@ -1,0 +1,80 @@
+name: データの版チェック（古いファイルの上書き防止）
+
+# index.html の DATA_REV / announce.json の rev が前のコミットより下がっていたら、
+# そのコミットを自動で取り消す（古い index.html の手動アップロード対策）。
+# 配置先: .github/workflows/guard.yml
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - announce.json
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-rev-guard
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    if: ${{ !contains(github.event.head_commit.message, '[guard]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 版が下がっていないか確認
+        id: check
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          def show(rev, path):
+              r = subprocess.run(['git', 'show', f'{rev}:{path}'],
+                                 capture_output=True, text=True)
+              return r.stdout if r.returncode == 0 else ''
+
+          def data_rev(text):
+              m = re.search(r'let DATA_REV = (\d+);', text)
+              return int(m.group(1)) if m else None
+
+          def ann_rev(text):
+              try:
+                  return int(json.loads(text).get('rev', 0))
+              except Exception:
+                  return None
+
+          parents = subprocess.run(['git', 'rev-list', '--parents', '-n', '1', 'HEAD'],
+                                   capture_output=True, text=True).stdout.split()
+          if len(parents) < 2:
+              print('親コミットなし。チェック不要')
+              sys.exit(0)
+          parent = parents[1]
+
+          bad = []
+          for label, path, fn in [('DATA_REV', 'index.html', data_rev),
+                                  ('announce rev', 'announce.json', ann_rev)]:
+              before, after = fn(show(parent, path)), fn(show('HEAD', path))
+              print(label, before, '->', after)
+              if before is not None and after is not None and after < before:
+                  bad.append(label)
+              if before is not None and after is None:
+                  bad.append(label + '（消えている）')
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('bad=' + (','.join(bad)) + '\n')
+          PY
+
+      - name: 版が下がっていたら取り消す
+        if: steps.check.outputs.bad != ''
+        run: |
+          echo "版が下がっています: ${{ steps.check.outputs.bad }}。このコミットを取り消します。"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git revert --no-edit HEAD
+          git commit --amend -m "[guard] 古いデータの上書きを取り消し（${{ steps.check.outputs.bad }}）"
+          git push
